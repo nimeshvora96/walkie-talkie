@@ -12,7 +12,7 @@ import type { PersonProfile, WalkieLogEntry } from "@/lib/types";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const store = readStore();
+  const store = await readStore();
   return NextResponse.json({ entries: store.entries });
 }
 

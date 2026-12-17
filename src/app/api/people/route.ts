@@ -5,7 +5,7 @@ import { readStore, savePhotoDataUrl, updateStore } from "@/lib/store";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const store = readStore();
+  const store = await readStore();
   return NextResponse.json({ people: store.people });
 }
 

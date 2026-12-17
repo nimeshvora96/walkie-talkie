@@ -1,11 +1,29 @@
 import { NextRequest, NextResponse } from "next/server";
-import { readStore, updateStore } from "@/lib/store";
+import { getPersistenceMode, readStore, updateStore, writeFullStore } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const store = readStore();
+  const store = await readStore();
   return NextResponse.json(store);
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    const body = await req.json();
+    if (getPersistenceMode() === "browser-sync") {
+      const current = await readStore();
+      if (current.people.length === 0 && current.entries.length === 0) {
+        const hydrated = await writeFullStore(body);
+        return NextResponse.json(hydrated);
+      }
+      return NextResponse.json(current);
+    }
+    const store = await readStore();
+    return NextResponse.json(store);
+  } catch {
+    return NextResponse.json({ error: "Invalid sync payload" }, { status: 400 });
+  }
 }
 
 export async function PUT(req: NextRequest) {

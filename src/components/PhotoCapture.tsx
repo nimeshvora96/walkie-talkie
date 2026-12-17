@@ -15,7 +15,7 @@ function compressImageToSquareDataUrl(
   source: CanvasImageSource,
   srcWidth: number,
   srcHeight: number,
-  size = 400
+  size = 320
 ): string {
   const canvas = document.createElement("canvas");
   canvas.width = size;
@@ -28,7 +28,7 @@ function compressImageToSquareDataUrl(
   const sy = (srcHeight - minSide) / 2;
 
   ctx.drawImage(source, sx, sy, minSide, minSide, 0, 0, size, size);
-  return canvas.toDataURL("image/jpeg", 0.85);
+  return canvas.toDataURL("image/jpeg", 0.78);
 }
 
 export default function PhotoCapture({

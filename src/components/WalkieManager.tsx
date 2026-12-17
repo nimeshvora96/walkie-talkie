@@ -123,6 +123,59 @@ export default function WalkieManager({ initialData }: { initialData: StoreData 
     return () => clearInterval(timer);
   }, []);
 
+  // In Vercel browser-sync mode (no Redis configured), keep a localStorage backup
+  // and hydrate server /tmp state if a cold start cleared it.
+  useEffect(() => {
+    if (initialData.persistenceMode !== "browser-sync") return;
+    const STORAGE_KEY = "sgvp_walkie_talkie_store_v1";
+    if (initialData.people.length === 0 && initialData.entries.length === 0) {
+      try {
+        const savedRaw = localStorage.getItem(STORAGE_KEY);
+        if (savedRaw) {
+          const parsed = JSON.parse(savedRaw) as Partial<StoreData>;
+          if (
+            (parsed.people && parsed.people.length > 0) ||
+            (parsed.entries && parsed.entries.length > 0) ||
+            parsed.settings
+          ) {
+            fetch("/api/state", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(parsed),
+            })
+              .then((res) => (res.ok ? res.json() : null))
+              .then((synced: StoreData | null) => {
+                if (synced) {
+                  setSettings(synced.settings);
+                  setPeople(synced.people);
+                  setEntries(synced.entries);
+                }
+              })
+              .catch(() => {});
+          }
+        }
+      } catch {
+        // Ignore malformed localStorage
+      }
+    }
+  }, [
+    initialData.persistenceMode,
+    initialData.people.length,
+    initialData.entries.length,
+  ]);
+
+  useEffect(() => {
+    if (initialData.persistenceMode !== "browser-sync") return;
+    try {
+      localStorage.setItem(
+        "sgvp_walkie_talkie_store_v1",
+        JSON.stringify({ settings, people, entries })
+      );
+    } catch {
+      // Ignore quota errors
+    }
+  }, [initialData.persistenceMode, settings, people, entries]);
+
   const refreshAll = async () => {
     const res = await fetch("/api/state", { cache: "no-store" });
     if (res.ok) {
