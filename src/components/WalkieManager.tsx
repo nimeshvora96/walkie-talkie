@@ -980,10 +980,10 @@ export default function WalkieManager({ initialData }: { initialData: StoreData 
             <div className="flex items-center gap-2">
               <Database className="h-4 w-4 shrink-0 text-amber-700" />
               <span>
-                <strong>Browser Backup Mode:</strong> Data is backed up to this
-                browser. To keep permanent multi-device data across all Vercel
-                redeploys, connect <strong>Upstash Redis</strong> in Vercel{" "}
-                <strong>Storage</strong>.
+                <strong>Browser Backup Mode:</strong> Data is stored in this
+                browser only. Add <strong>MONGODB_URI</strong> (like{" "}
+                <code>vikaramart</code>) in Vercel Environment Variables to save
+                permanently across all devices &amp; redeploys.
               </span>
             </div>
             <button

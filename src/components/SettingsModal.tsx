@@ -109,11 +109,13 @@ export default function SettingsModal({
               </h2>
               <p className="text-xs text-stone-500">
                 Storage:{" "}
-                {persistenceMode === "cloud-kv"
-                  ? "Cloud Database (Redis Connected)"
-                  : persistenceMode === "browser-sync"
-                    ? "Browser Backup Mode (Add Upstash Redis in Vercel Storage)"
-                    : "Local Disk (data/store.json)"}
+                {persistenceMode === "mongodb"
+                  ? "MongoDB Atlas Connected (Cloud DB)"
+                  : persistenceMode === "cloud-kv"
+                    ? "Upstash Redis Connected (Cloud DB)"
+                    : persistenceMode === "browser-sync"
+                      ? "Browser Backup Mode (Add MONGODB_URI in Vercel)"
+                      : "Local Disk (data/store.json)"}
               </p>
             </div>
           </div>

@@ -1,6 +1,12 @@
 import fs from "fs";
 import path from "path";
 import crypto from "crypto";
+import { connectToDatabase, isMongoConfigured } from "./mongodb";
+import {
+  WalkieEntryModel,
+  WalkiePersonModel,
+  WalkieSettingModel,
+} from "@/models/WalkieModels";
 import type {
   AppSettings,
   PersistenceMode,
@@ -49,6 +55,7 @@ function createDefaultStore(): StoreData {
 }
 
 export function getPersistenceMode(): PersistenceMode {
+  if (isMongoConfigured()) return "mongodb";
   if (REDIS_URL && REDIS_TOKEN) return "cloud-kv";
   if (IS_VERCEL) return "browser-sync";
   return "local-disk";
@@ -86,6 +93,147 @@ function normalizeStore(parsed: Partial<StoreData>): StoreData {
     entries: Array.isArray(parsed.entries) ? parsed.entries : [],
     persistenceMode: getPersistenceMode(),
   };
+}
+
+async function readFromMongo(): Promise<StoreData> {
+  await connectToDatabase();
+  const [settingDoc, personDocs, entryDocs] = await Promise.all([
+    WalkieSettingModel.findOne({ key: "default" }).lean(),
+    WalkiePersonModel.find().sort({ createdAt: -1 }).lean(),
+    WalkieEntryModel.find().sort({ inTime: -1 }).lean(),
+  ]);
+
+  const defaults = createDefaultStore();
+  const settings: AppSettings = settingDoc
+    ? {
+        eventName: String(
+          (settingDoc as { eventName?: string }).eventName ||
+            defaults.settings.eventName
+        ),
+        eventSubtitle: String(
+          (settingDoc as { eventSubtitle?: string }).eventSubtitle ??
+            defaults.settings.eventSubtitle
+        ),
+        totalSets: Number(
+          (settingDoc as { totalSets?: number }).totalSets ||
+            defaults.settings.totalSets
+        ),
+        departments:
+          Array.isArray((settingDoc as { departments?: string[] }).departments) &&
+          (settingDoc as { departments: string[] }).departments.length > 0
+            ? (settingDoc as { departments: string[] }).departments
+            : defaults.settings.departments,
+      }
+    : defaults.settings;
+
+  const people: PersonProfile[] = (personDocs as unknown as PersonProfile[]).map(
+    (p) => ({
+      id: p.id,
+      name: p.name,
+      department: p.department || "",
+      phone: p.phone || undefined,
+      photoUrl: p.photoUrl || "",
+      lastWalkieNo: p.lastWalkieNo || undefined,
+      createdAt: p.createdAt,
+      updatedAt: p.updatedAt,
+    })
+  );
+
+  const entries: WalkieLogEntry[] = (entryDocs as unknown as WalkieLogEntry[]).map(
+    (e) => ({
+      id: e.id,
+      personId: e.personId,
+      personName: e.personName,
+      department: e.department || "",
+      phone: e.phone || undefined,
+      photoUrl: e.photoUrl || "",
+      walkieNo: e.walkieNo,
+      inTime: e.inTime,
+      outTime: e.outTime || null,
+      status: e.status,
+      dateKey: e.dateKey,
+      notes: e.notes || undefined,
+    })
+  );
+
+  return {
+    settings,
+    people,
+    entries,
+    persistenceMode: "mongodb",
+  };
+}
+
+async function writeToMongo(store: StoreData): Promise<void> {
+  await connectToDatabase();
+
+  await WalkieSettingModel.findOneAndUpdate(
+    { key: "default" },
+    {
+      $set: {
+        key: "default",
+        eventName: store.settings.eventName,
+        eventSubtitle: store.settings.eventSubtitle,
+        totalSets: store.settings.totalSets,
+        departments: store.settings.departments,
+      },
+    },
+    { upsert: true }
+  );
+
+  const personIds = store.people.map((p) => p.id);
+  await WalkiePersonModel.deleteMany({ id: { $nin: personIds } });
+  if (store.people.length > 0) {
+    await WalkiePersonModel.bulkWrite(
+      store.people.map((p) => ({
+        updateOne: {
+          filter: { id: p.id },
+          update: {
+            $set: {
+              id: p.id,
+              name: p.name,
+              department: p.department || "",
+              phone: p.phone || undefined,
+              photoUrl: p.photoUrl || "",
+              lastWalkieNo: p.lastWalkieNo || undefined,
+              createdAt: p.createdAt,
+              updatedAt: p.updatedAt,
+            },
+          },
+          upsert: true,
+        },
+      }))
+    );
+  }
+
+  const entryIds = store.entries.map((e) => e.id);
+  await WalkieEntryModel.deleteMany({ id: { $nin: entryIds } });
+  if (store.entries.length > 0) {
+    await WalkieEntryModel.bulkWrite(
+      store.entries.map((e) => ({
+        updateOne: {
+          filter: { id: e.id },
+          update: {
+            $set: {
+              id: e.id,
+              personId: e.personId,
+              personName: e.personName,
+              department: e.department || "",
+              phone: e.phone || undefined,
+              photoUrl: e.photoUrl || "",
+              walkieNo: e.walkieNo,
+              inTime: e.inTime,
+              outTime: e.outTime || null,
+              status: e.status,
+              dateKey: e.dateKey,
+              notes: e.notes || undefined,
+            },
+          },
+          upsert: true,
+        },
+      }))
+    );
+  }
 }
 
 async function readFromRedis(): Promise<StoreData | null> {
@@ -142,6 +290,18 @@ export function getLocalDateKey(date = new Date()): string {
 
 export async function readStore(): Promise<StoreData> {
   const mode = getPersistenceMode();
+
+  if (mode === "mongodb") {
+    try {
+      return await readFromMongo();
+    } catch (err) {
+      console.error("MongoDB read error:", err);
+      const def = createDefaultStore();
+      def.persistenceMode = mode;
+      return def;
+    }
+  }
+
   if (mode === "cloud-kv") {
     const kv = await readFromRedis();
     if (kv) return kv;
@@ -173,10 +333,17 @@ export async function readStore(): Promise<StoreData> {
 export async function writeFullStore(next: Partial<StoreData>): Promise<StoreData> {
   const normalized = normalizeStore(next);
   const mode = getPersistenceMode();
+
+  if (mode === "mongodb") {
+    await writeToMongo(normalized);
+    return normalized;
+  }
+
   if (mode === "cloud-kv") {
     await writeToRedis(normalized);
     return normalized;
   }
+
   if (ensureDirs()) {
     const tmpPath = `${STORE_PATH}.tmp`;
     fs.writeFileSync(
@@ -218,7 +385,7 @@ export function savePhotoDataUrl(dataUrl: string): string {
   if (!dataUrl || !dataUrl.startsWith("data:image/")) {
     return "";
   }
-  // On Vercel (cloud-kv or browser-sync), keep compressed data URL inline so photos never 404 across serverless cold starts.
+  // On cloud DB / Vercel, keep compressed data URL inline so photos never 404.
   if (getPersistenceMode() !== "local-disk") {
     return dataUrl;
   }

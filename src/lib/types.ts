@@ -31,7 +31,11 @@ export interface WalkieLogEntry {
   notes?: string;
 }
 
-export type PersistenceMode = "local-disk" | "cloud-kv" | "browser-sync";
+export type PersistenceMode =
+  | "mongodb"
+  | "local-disk"
+  | "cloud-kv"
+  | "browser-sync";
 
 export interface StoreData {
   settings: AppSettings;
