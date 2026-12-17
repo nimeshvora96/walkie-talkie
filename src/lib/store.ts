@@ -91,14 +91,23 @@ function normalizeStore(parsed: Partial<StoreData>): StoreData {
 async function readFromRedis(): Promise<StoreData | null> {
   if (!REDIS_URL || !REDIS_TOKEN) return null;
   try {
-    const res = await fetch(`${REDIS_URL}/get/${REDIS_KEY}`, {
-      headers: { Authorization: `Bearer ${REDIS_TOKEN}` },
+    const res = await fetch(REDIS_URL, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${REDIS_TOKEN}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(["GET", REDIS_KEY]),
       cache: "no-store",
     });
     if (!res.ok) return null;
-    const data = (await res.json()) as { result?: string | null };
+    const data = (await res.json()) as { result?: unknown };
     if (!data.result) return null;
-    return normalizeStore(JSON.parse(data.result) as Partial<StoreData>);
+    const parsed =
+      typeof data.result === "string"
+        ? (JSON.parse(data.result) as Partial<StoreData>)
+        : (data.result as Partial<StoreData>);
+    return normalizeStore(parsed);
   } catch {
     return null;
   }
@@ -111,14 +120,17 @@ async function writeToRedis(store: StoreData): Promise<void> {
     people: store.people,
     entries: store.entries,
   };
-  await fetch(`${REDIS_URL}/set/${REDIS_KEY}`, {
+  const res = await fetch(REDIS_URL, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${REDIS_TOKEN}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify(JSON.stringify(payload)),
+    body: JSON.stringify(["SET", REDIS_KEY, JSON.stringify(payload)]),
   });
+  if (!res.ok) {
+    throw new Error(`Redis write failed with status ${res.status}`);
+  }
 }
 
 export function getLocalDateKey(date = new Date()): string {

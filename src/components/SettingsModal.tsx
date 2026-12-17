@@ -1,19 +1,23 @@
 "use client";
 
-import React, { useState } from "react";
-import { Plus, Settings, Trash2, X } from "lucide-react";
-import type { AppSettings } from "@/lib/types";
+import React, { useRef, useState } from "react";
+import { Download, Plus, Settings, Trash2, Upload, X } from "lucide-react";
+import type { AppSettings, PersistenceMode, StoreData } from "@/lib/types";
 
 interface SettingsModalProps {
   settings: AppSettings;
+  persistenceMode?: PersistenceMode;
   onClose: () => void;
   onSave: (updated: AppSettings) => Promise<void>;
+  onRestored: () => Promise<void>;
 }
 
 export default function SettingsModal({
   settings,
+  persistenceMode,
   onClose,
   onSave,
+  onRestored,
 }: SettingsModalProps) {
   const [totalSets, setTotalSets] = useState(String(settings.totalSets));
   const [eventName, setEventName] = useState(settings.eventName);
@@ -21,6 +25,8 @@ export default function SettingsModal({
   const [departments, setDepartments] = useState<string[]>(settings.departments);
   const [newDept, setNewDept] = useState("");
   const [saving, setSaving] = useState(false);
+  const [backupMsg, setBackupMsg] = useState("");
+  const restoreInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleAddDept = () => {
     const trimmed = newDept.trim();
@@ -34,6 +40,46 @@ export default function SettingsModal({
   const handleRemoveDept = (dept: string) => {
     if (departments.length <= 1) return;
     setDepartments((prev) => prev.filter((d) => d !== dept));
+  };
+
+  const handleDownloadBackup = async () => {
+    setBackupMsg("");
+    const res = await fetch("/api/state", { cache: "no-store" });
+    if (!res.ok) return;
+    const data: StoreData = await res.json();
+    const blob = new Blob([JSON.stringify(data, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `walkie-talkie-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setBackupMsg("Backup JSON downloaded.");
+  };
+
+  const handleRestoreFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as Partial<StoreData>;
+      const res = await fetch("/api/state", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...parsed, forceRestore: true }),
+      });
+      if (!res.ok) {
+        setBackupMsg("Invalid backup file.");
+        return;
+      }
+      await onRestored();
+      setBackupMsg("Backup restored successfully!");
+    } catch {
+      setBackupMsg("Could not read JSON backup file.");
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -55,7 +101,7 @@ export default function SettingsModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
-      <div className="w-full max-w-lg rounded-2xl border border-amber-200 bg-white shadow-2xl">
+      <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-amber-200 bg-white shadow-2xl">
         <div className="flex items-center justify-between border-b border-stone-200 px-6 py-4">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-100 text-amber-800">
@@ -66,7 +112,12 @@ export default function SettingsModal({
                 Event & Inventory Settings
               </h2>
               <p className="text-xs text-stone-500">
-                Configure total walkie-talkie sets and event departments
+                Storage:{" "}
+                {persistenceMode === "cloud-kv"
+                  ? "Cloud Database (Redis Connected)"
+                  : persistenceMode === "browser-sync"
+                    ? "Browser Backup Mode (Add Upstash Redis in Vercel Storage)"
+                    : "Local Disk (data/store.json)"}
               </p>
             </div>
           </div>
@@ -150,7 +201,7 @@ export default function SettingsModal({
               </button>
             </div>
 
-            <div className="mt-2.5 flex max-h-40 flex-wrap gap-1.5 overflow-y-auto rounded-xl border border-stone-200 bg-stone-50 p-2.5">
+            <div className="mt-2.5 flex max-h-36 flex-wrap gap-1.5 overflow-y-auto rounded-xl border border-stone-200 bg-stone-50 p-2.5">
               {departments.map((dept) => (
                 <span
                   key={dept}
@@ -170,6 +221,38 @@ export default function SettingsModal({
                 </span>
               ))}
             </div>
+          </div>
+
+          <div className="rounded-xl border border-stone-200 bg-stone-50 p-3.5">
+            <div className="text-xs font-semibold uppercase tracking-wide text-stone-600">
+              Data Backup & Restore (All People, Photos & Logs)
+            </div>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={handleDownloadBackup}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-100"
+              >
+                <Download className="h-3.5 w-3.5" /> Download JSON Backup
+              </button>
+              <button
+                type="button"
+                onClick={() => restoreInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-100"
+              >
+                <Upload className="h-3.5 w-3.5" /> Restore JSON Backup
+              </button>
+              <input
+                ref={restoreInputRef}
+                type="file"
+                accept="application/json,.json"
+                onChange={handleRestoreFile}
+                className="hidden"
+              />
+            </div>
+            {backupMsg && (
+              <p className="mt-2 text-xs font-medium text-emerald-700">{backupMsg}</p>
+            )}
           </div>
 
           <div className="flex items-center justify-end gap-2.5 border-t border-stone-200 pt-4">

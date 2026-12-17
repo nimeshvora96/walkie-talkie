@@ -11,6 +11,10 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
+    if (body.forceRestore) {
+      const restored = await writeFullStore(body);
+      return NextResponse.json(restored);
+    }
     if (getPersistenceMode() === "browser-sync") {
       const current = await readStore();
       if (current.people.length === 0 && current.entries.length === 0) {

@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   CheckCircle2,
   Clock,
+  Database,
   Download,
   Edit3,
   Grid3X3,
@@ -122,11 +123,16 @@ export default function WalkieManager({ initialData }: { initialData: StoreData 
   }, []);
 
   // In Vercel browser-sync mode (no Redis configured), keep a localStorage backup
-  // and hydrate server /tmp state if a cold start cleared it.
+  // and hydrate server /tmp state if a cold start/redeploy cleared it.
+  const hydrationDoneRef = useRef(initialData.persistenceMode !== "browser-sync");
+
   useEffect(() => {
     if (initialData.persistenceMode !== "browser-sync") return;
     const STORAGE_KEY = "sgvp_walkie_talkie_store_v1";
-    if (initialData.people.length === 0 && initialData.entries.length === 0) {
+    const needsHydration =
+      initialData.people.length === 0 && initialData.entries.length === 0;
+
+    if (needsHydration) {
       try {
         const savedRaw = localStorage.getItem(STORAGE_KEY);
         if (savedRaw) {
@@ -149,13 +155,18 @@ export default function WalkieManager({ initialData }: { initialData: StoreData 
                   setEntries(synced.entries);
                 }
               })
-              .catch(() => {});
+              .catch(() => {})
+              .finally(() => {
+                hydrationDoneRef.current = true;
+              });
+            return;
           }
         }
       } catch {
         // Ignore malformed localStorage
       }
     }
+    hydrationDoneRef.current = true;
   }, [
     initialData.persistenceMode,
     initialData.people.length,
@@ -164,6 +175,7 @@ export default function WalkieManager({ initialData }: { initialData: StoreData 
 
   useEffect(() => {
     if (initialData.persistenceMode !== "browser-sync") return;
+    if (!hydrationDoneRef.current) return;
     try {
       localStorage.setItem(
         "sgvp_walkie_talkie_store_v1",
@@ -614,6 +626,27 @@ export default function WalkieManager({ initialData }: { initialData: StoreData 
       </header>
 
       <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6">
+        {initialData.persistenceMode === "browser-sync" && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-950">
+            <div className="flex items-center gap-2">
+              <Database className="h-4 w-4 shrink-0 text-amber-700" />
+              <span>
+                <strong>Browser Backup Mode:</strong> Data is backed up to this
+                browser. To keep permanent multi-device data across all Vercel
+                redeploys, connect <strong>Upstash Redis</strong> in Vercel{" "}
+                <strong>Storage</strong>.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowSettings(true)}
+              className="rounded-lg bg-amber-200/80 px-2.5 py-1 font-semibold text-amber-950 hover:bg-amber-300/80"
+            >
+              Backup / Restore JSON
+            </button>
+          </div>
+        )}
+
         {/* KPI Strip */}
         <section className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
           <div className="rounded-2xl border border-amber-200/80 bg-white p-4 shadow-xs">
@@ -1581,8 +1614,10 @@ export default function WalkieManager({ initialData }: { initialData: StoreData 
       {showSettings && (
         <SettingsModal
           settings={settings}
+          persistenceMode={initialData.persistenceMode}
           onClose={() => setShowSettings(false)}
           onSave={handleSaveSettings}
+          onRestored={refreshAll}
         />
       )}
 
