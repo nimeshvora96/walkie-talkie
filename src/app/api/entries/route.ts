@@ -76,7 +76,7 @@ export async function POST(req: NextRequest) {
 
       if (!person) {
         // Also check if someone with exact same name + department already exists to avoid accidental duplicate profiles
-        if (nameInput && departmentInput) {
+        if (nameInput) {
           person = store.people.find(
             (p) =>
               p.name.toLowerCase() === nameInput.toLowerCase() &&
@@ -93,29 +93,23 @@ export async function POST(req: NextRequest) {
       if (person) {
         // Reuse existing profile and update any changed fields (e.g. new photo or dept)
         if (nameInput) person.name = nameInput;
-        if (departmentInput) person.department = departmentInput;
+        if (typeof body.department === "string") person.department = departmentInput;
         if (phoneInput) person.phone = phoneInput;
         if (newPhotoUrl) person.photoUrl = newPhotoUrl;
         person.lastWalkieNo = walkieNo;
         person.updatedAt = nowIso;
 
-        if (!store.settings.departments.includes(person.department)) {
+        if (person.department && !store.settings.departments.includes(person.department)) {
           store.settings.departments.push(person.department);
         }
       } else {
-        if (!nameInput || !departmentInput) {
+        if (!nameInput) {
           return {
-            error: "Name and Department are required for a new person.",
+            error: "Name is required for a new person.",
             status: 400,
           };
         }
-        if (!newPhotoUrl) {
-          return {
-            error: "Photo is required for a new person.",
-            status: 400,
-          };
-        }
-        if (!store.settings.departments.includes(departmentInput)) {
+        if (departmentInput && !store.settings.departments.includes(departmentInput)) {
           store.settings.departments.push(departmentInput);
         }
         person = {

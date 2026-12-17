@@ -21,7 +21,7 @@ export async function PATCH(
           ? body.name.trim()
           : existing.name;
       const department =
-        typeof body.department === "string" && body.department.trim()
+        typeof body.department === "string"
           ? body.department.trim()
           : existing.department;
       const phone =
@@ -33,7 +33,7 @@ export async function PATCH(
         if (saved) photoUrl = saved;
       }
 
-      if (!store.settings.departments.includes(department)) {
+      if (department && !store.settings.departments.includes(department)) {
         store.settings.departments.push(department);
       }
 

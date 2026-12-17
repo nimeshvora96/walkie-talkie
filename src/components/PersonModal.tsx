@@ -19,9 +19,7 @@ export default function PersonModal({
   onSaved,
 }: PersonModalProps) {
   const [name, setName] = useState(person?.name || "");
-  const [department, setDepartment] = useState(
-    person?.department || departments[0] || "Sevak / Volunteer"
-  );
+  const [department, setDepartment] = useState(person?.department || "");
   const [customDept, setCustomDept] = useState("");
   const [useCustomDept, setUseCustomDept] = useState(false);
   const [phone, setPhone] = useState(person?.phone || "");
@@ -35,8 +33,8 @@ export default function PersonModal({
     e.preventDefault();
     setError("");
     const finalDept = useCustomDept ? customDept.trim() : department.trim();
-    if (!name.trim() || !finalDept) {
-      setError("Name and department are required.");
+    if (!name.trim()) {
+      setError("Name is required.");
       return;
     }
 
@@ -97,7 +95,7 @@ export default function PersonModal({
         <form onSubmit={handleSubmit} className="space-y-4 p-5">
           <div>
             <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-stone-600">
-              Photo
+              Photo (Optional)
             </label>
             <PhotoCapture
               previewUrl={previewUrl}
@@ -122,7 +120,7 @@ export default function PersonModal({
           <div>
             <div className="mb-1 flex items-center justify-between">
               <label className="text-xs font-semibold uppercase tracking-wide text-stone-600">
-                Department *
+                Department (Optional)
               </label>
               <button
                 type="button"
@@ -135,8 +133,7 @@ export default function PersonModal({
             {useCustomDept ? (
               <input
                 type="text"
-                required
-                placeholder="Enter custom department"
+                placeholder="Enter custom department (optional)"
                 value={customDept}
                 onChange={(e) => setCustomDept(e.target.value)}
                 className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm text-stone-900 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 focus:outline-none"
@@ -147,6 +144,7 @@ export default function PersonModal({
                 onChange={(e) => setDepartment(e.target.value)}
                 className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 focus:outline-none"
               >
+                <option value="">No Department (Optional)</option>
                 {departments.map((d) => (
                   <option key={d} value={d}>
                     {d}

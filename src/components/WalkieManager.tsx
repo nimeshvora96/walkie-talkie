@@ -81,9 +81,7 @@ export default function WalkieManager({ initialData }: { initialData: StoreData 
   const [peoplePickerQuery, setPeoplePickerQuery] = useState("");
   const [selectedPersonId, setSelectedPersonId] = useState<string>("");
   const [name, setName] = useState("");
-  const [department, setDepartment] = useState(
-    initialData.settings.departments[0] || "Sevak / Volunteer"
-  );
+  const [department, setDepartment] = useState("");
   const [customDept, setCustomDept] = useState("");
   const [useCustomDept, setUseCustomDept] = useState(false);
   const [phone, setPhone] = useState("");
@@ -271,17 +269,10 @@ export default function WalkieManager({ initialData }: { initialData: StoreData 
       });
       return;
     }
-    if (entryMode === "new" && (!name.trim() || !finalDept)) {
+    if (entryMode === "new" && !name.trim()) {
       setFormBanner({
         type: "error",
-        message: "Name and Department are required.",
-      });
-      return;
-    }
-    if (entryMode === "new" && !photoDataUrl) {
-      setFormBanner({
-        type: "error",
-        message: "Please capture or upload a photo for the new person.",
+        message: "Name is required.",
       });
       return;
     }
@@ -897,7 +888,7 @@ export default function WalkieManager({ initialData }: { initialData: StoreData 
                       <div>
                         <div className="mb-1.5 flex items-center justify-between">
                           <label className="text-xs font-semibold uppercase tracking-wide text-stone-600">
-                            Photo {entryMode === "new" ? "*" : "(Reused)"}
+                            Photo {entryMode === "reuse" ? "(Reused)" : "(Optional)"}
                           </label>
                           {entryMode === "reuse" && selectedPerson?.photoUrl && (
                             <span className="text-[11px] font-medium text-emerald-700">
@@ -931,7 +922,7 @@ export default function WalkieManager({ initialData }: { initialData: StoreData 
                         <div>
                           <div className="mb-1 flex items-center justify-between">
                             <label className="text-xs font-semibold uppercase tracking-wide text-stone-600">
-                              Department *
+                              Department (Optional)
                             </label>
                             <button
                               type="button"
@@ -944,8 +935,7 @@ export default function WalkieManager({ initialData }: { initialData: StoreData 
                           {useCustomDept ? (
                             <input
                               type="text"
-                              required
-                              placeholder="Enter department name"
+                              placeholder="Enter department name (optional)"
                               value={customDept}
                               onChange={(e) => setCustomDept(e.target.value)}
                               className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm text-stone-900 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 focus:outline-none"
@@ -956,6 +946,7 @@ export default function WalkieManager({ initialData }: { initialData: StoreData 
                               onChange={(e) => setDepartment(e.target.value)}
                               className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 focus:outline-none"
                             >
+                              <option value="">No Department (Optional)</option>
                               {settings.departments.map((d) => (
                                 <option key={d} value={d}>
                                   {d}
@@ -1241,9 +1232,13 @@ export default function WalkieManager({ initialData }: { initialData: StoreData 
                               </td>
 
                               <td className="px-3 py-3">
-                                <span className="inline-flex rounded-lg bg-stone-100 px-2.5 py-1 text-[11px] font-semibold text-stone-700">
-                                  {entry.department}
-                                </span>
+                                {entry.department ? (
+                                  <span className="inline-flex rounded-lg bg-stone-100 px-2.5 py-1 text-[11px] font-semibold text-stone-700">
+                                    {entry.department}
+                                  </span>
+                                ) : (
+                                  <span className="text-stone-400">—</span>
+                                )}
                               </td>
 
                               <td className="px-3 py-3">

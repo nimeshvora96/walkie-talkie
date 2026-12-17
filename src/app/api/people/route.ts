@@ -17,9 +17,9 @@ export async function POST(req: NextRequest) {
     const phone = typeof body.phone === "string" ? body.phone.trim() : "";
     const photoDataUrl = typeof body.photoDataUrl === "string" ? body.photoDataUrl : "";
 
-    if (!name || !department) {
+    if (!name) {
       return NextResponse.json(
-        { error: "Name and department are required." },
+        { error: "Name is required." },
         { status: 400 }
       );
     }
@@ -28,7 +28,7 @@ export async function POST(req: NextRequest) {
     const now = new Date().toISOString();
 
     const person = await updateStore((store) => {
-      if (!store.settings.departments.includes(department)) {
+      if (department && !store.settings.departments.includes(department)) {
         store.settings.departments.push(department);
       }
       const created = {
