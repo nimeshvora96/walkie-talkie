@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   CheckCircle2,
   Clock,
@@ -26,6 +26,14 @@ import {
   X,
 } from "lucide-react";
 import type { AppSettings, PersonProfile, StoreData, WalkieLogEntry } from "@/lib/types";
+import {
+  getClientDateKey,
+  mergeSwagatMembersClient,
+  normalizeWalkieNoClient,
+  readBrowserStore,
+  type SwagatParsedMember,
+  writeBrowserStore,
+} from "@/lib/clientStore";
 import PhotoCapture from "./PhotoCapture";
 import SettingsModal from "./SettingsModal";
 import PersonModal from "./PersonModal";
@@ -123,71 +131,88 @@ export default function WalkieManager({ initialData }: { initialData: StoreData 
     return () => clearInterval(timer);
   }, []);
 
-  // In Vercel browser-sync mode (no Redis configured), keep a localStorage backup
-  // and hydrate server /tmp state if a cold start/redeploy cleared it.
-  const hydrationDoneRef = useRef(initialData.persistenceMode !== "browser-sync");
+  const isBrowserOnly = initialData.persistenceMode === "browser-sync";
 
+  // In Vercel browser-sync mode (no Redis configured), browser localStorage is the
+  // single source of truth so multi-lambda /tmp resets never wipe data on refresh.
   useEffect(() => {
-    if (initialData.persistenceMode !== "browser-sync") return;
-    const STORAGE_KEY = "sgvp_walkie_talkie_store_v1";
-    const needsHydration =
-      initialData.people.length === 0 && initialData.entries.length === 0;
-
-    if (needsHydration) {
-      try {
-        const savedRaw = localStorage.getItem(STORAGE_KEY);
-        if (savedRaw) {
-          const parsed = JSON.parse(savedRaw) as Partial<StoreData>;
-          if (
-            (parsed.people && parsed.people.length > 0) ||
-            (parsed.entries && parsed.entries.length > 0) ||
-            parsed.settings
-          ) {
-            fetch("/api/state", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(parsed),
-            })
-              .then((res) => (res.ok ? res.json() : null))
-              .then((synced: StoreData | null) => {
-                if (synced) {
-                  setSettings(synced.settings);
-                  setPeople(synced.people);
-                  setEntries(synced.entries);
-                }
-              })
-              .catch(() => {})
-              .finally(() => {
-                hydrationDoneRef.current = true;
-              });
-            return;
+    if (!isBrowserOnly) return;
+    const timer = setTimeout(() => {
+      const saved = readBrowserStore();
+      if (!saved) return;
+      const nextSettings = saved.settings
+        ? {
+            ...initialData.settings,
+            ...saved.settings,
+            departments:
+              saved.settings.departments && saved.settings.departments.length > 0
+                ? saved.settings.departments
+                : initialData.settings.departments,
           }
+        : initialData.settings;
+      const nextPeople = Array.isArray(saved.people) ? saved.people : [];
+      const nextEntries = Array.isArray(saved.entries) ? saved.entries : [];
+
+      setSettings(nextSettings);
+      setPeople(nextPeople);
+      setEntries(nextEntries);
+      if (nextPeople.length > 0) {
+        setEntryMode("reuse");
+      }
+
+      const issuedSet = new Set(
+        nextEntries.filter((e) => e.status === "issued").map((e) => e.walkieNo)
+      );
+      for (let i = 1; i <= nextSettings.totalSets; i++) {
+        if (!issuedSet.has(String(i))) {
+          setWalkieNo(String(i));
+          break;
         }
-      } catch {
-        // Ignore malformed localStorage
+      }
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [isBrowserOnly, initialData.settings]);
+
+  const commitBrowserState = (
+    nextSettings: AppSettings,
+    nextPeople: PersonProfile[],
+    nextEntries: WalkieLogEntry[]
+  ) => {
+    setSettings(nextSettings);
+    setPeople(nextPeople);
+    setEntries(nextEntries);
+    writeBrowserStore({
+      settings: nextSettings,
+      people: nextPeople,
+      entries: nextEntries,
+    });
+  };
+
+  const computeNextFreeWalkieNo = (
+    totalSets: number,
+    nextEntries: WalkieLogEntry[]
+  ): string => {
+    const stillIssued = new Set(
+      nextEntries.filter((e) => e.status === "issued").map((e) => e.walkieNo)
+    );
+    for (let i = 1; i <= totalSets; i++) {
+      if (!stillIssued.has(String(i))) {
+        return String(i);
       }
     }
-    hydrationDoneRef.current = true;
-  }, [
-    initialData.persistenceMode,
-    initialData.people.length,
-    initialData.entries.length,
-  ]);
-
-  useEffect(() => {
-    if (initialData.persistenceMode !== "browser-sync") return;
-    if (!hydrationDoneRef.current) return;
-    try {
-      localStorage.setItem(
-        "sgvp_walkie_talkie_store_v1",
-        JSON.stringify({ settings, people, entries })
-      );
-    } catch {
-      // Ignore quota errors
-    }
-  }, [initialData.persistenceMode, settings, people, entries]);
+    return "";
+  };
 
   const refreshAll = async () => {
+    if (isBrowserOnly) {
+      const saved = readBrowserStore();
+      if (saved) {
+        if (saved.settings) setSettings(saved.settings);
+        if (Array.isArray(saved.people)) setPeople(saved.people);
+        if (Array.isArray(saved.entries)) setEntries(saved.entries);
+      }
+      return;
+    }
     const res = await fetch("/api/state", { cache: "no-store" });
     if (res.ok) {
       const data: StoreData = await res.json();
@@ -292,6 +317,108 @@ export default function WalkieManager({ initialData }: { initialData: StoreData 
 
     setSubmitting(true);
     try {
+      if (isBrowserOnly) {
+        const normalizedNo = normalizeWalkieNoClient(walkieNo);
+        const activeSameSet = entries.find(
+          (entry) => entry.status === "issued" && entry.walkieNo === normalizedNo
+        );
+        if (activeSameSet) {
+          setFormBanner({
+            type: "error",
+            message: `Walkie-Talkie #${normalizedNo} is currently issued to ${activeSameSet.personName}. Please collect it first.`,
+          });
+          return;
+        }
+        const currentlyIssued = entries.filter(
+          (entry) => entry.status === "issued"
+        ).length;
+        if (currentlyIssued >= settings.totalSets) {
+          setFormBanner({
+            type: "error",
+            message: `All ${settings.totalSets} walkie-talkie sets are currently issued.`,
+          });
+          return;
+        }
+
+        const nowDate = new Date();
+        const nowIso = nowDate.toISOString();
+        const dateKey = getClientDateKey(nowDate);
+        const nextPeople = people.map((p) => ({ ...p }));
+        const nextDepts = [...settings.departments];
+
+        let targetPerson =
+          entryMode === "reuse" && selectedPerson
+            ? nextPeople.find((p) => p.id === selectedPerson.id)
+            : nextPeople.find(
+                (p) =>
+                  p.name.toLowerCase() === name.trim().toLowerCase() &&
+                  p.department.toLowerCase() === finalDept.toLowerCase()
+              );
+
+        if (targetPerson) {
+          if (name.trim()) targetPerson.name = name.trim();
+          targetPerson.department = finalDept;
+          if (phone.trim()) targetPerson.phone = phone.trim();
+          if (photoDataUrl) targetPerson.photoUrl = photoDataUrl;
+          targetPerson.lastWalkieNo = normalizedNo;
+          targetPerson.updatedAt = nowIso;
+        } else {
+          targetPerson = {
+            id: crypto.randomUUID(),
+            name: name.trim(),
+            department: finalDept,
+            phone: phone.trim() || undefined,
+            photoUrl: photoDataUrl || "",
+            lastWalkieNo: normalizedNo,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          };
+          nextPeople.unshift(targetPerson);
+        }
+
+        if (
+          targetPerson.department &&
+          !nextDepts.includes(targetPerson.department)
+        ) {
+          nextDepts.push(targetPerson.department);
+        }
+
+        const newEntry: WalkieLogEntry = {
+          id: crypto.randomUUID(),
+          personId: targetPerson.id,
+          personName: targetPerson.name,
+          department: targetPerson.department,
+          phone: targetPerson.phone,
+          photoUrl: targetPerson.photoUrl,
+          walkieNo: normalizedNo,
+          inTime: nowIso,
+          outTime: null,
+          status: "issued",
+          dateKey,
+          notes: notes.trim() || undefined,
+        };
+
+        const nextEntries = [newEntry, ...entries];
+        const nextSettings = { ...settings, departments: nextDepts };
+        commitBrowserState(nextSettings, nextPeople, nextEntries);
+        setWalkieNo(computeNextFreeWalkieNo(nextSettings.totalSets, nextEntries));
+        setNotes("");
+        setPhotoDataUrl("");
+        if (entryMode === "new") {
+          setName("");
+          setPhone("");
+          setCustomDept("");
+          setUseCustomDept(false);
+        } else {
+          setSelectedPersonId("");
+        }
+        setFormBanner({
+          type: "success",
+          message: `Issued Walkie-Talkie #${newEntry.walkieNo} to ${newEntry.personName} (System In Time stamped).`,
+        });
+        return;
+      }
+
       const res = await fetch("/api/entries", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -320,19 +447,9 @@ export default function WalkieManager({ initialData }: { initialData: StoreData 
         setSettings(freshData.settings);
         setPeople(freshData.people);
         setEntries(freshData.entries);
-        const stillIssued = new Set(
-          freshData.entries
-            .filter((entry) => entry.status === "issued")
-            .map((entry) => entry.walkieNo)
+        setWalkieNo(
+          computeNextFreeWalkieNo(freshData.settings.totalSets, freshData.entries)
         );
-        let nextFree = "";
-        for (let i = 1; i <= freshData.settings.totalSets; i++) {
-          if (!stillIssued.has(String(i))) {
-            nextFree = String(i);
-            break;
-          }
-        }
-        setWalkieNo(nextFree);
       } else {
         setWalkieNo("");
       }
@@ -358,6 +475,20 @@ export default function WalkieManager({ initialData }: { initialData: StoreData 
   };
 
   const handleReturnEntry = async (entryId: string) => {
+    if (isBrowserOnly) {
+      const target = entries.find((e) => e.id === entryId);
+      if (!target || target.status === "returned") return;
+      const nowIso = new Date().toISOString();
+      const nextEntries = entries.map((e) =>
+        e.id === entryId ? { ...e, outTime: nowIso, status: "returned" as const } : e
+      );
+      commitBrowserState(settings, people, nextEntries);
+      setFormBanner({
+        type: "success",
+        message: `Collected Walkie-Talkie #${target.walkieNo} from ${target.personName} (System Out Time stamped).`,
+      });
+      return;
+    }
     const res = await fetch(`/api/entries/${entryId}`, { method: "POST" });
     const data = await res.json();
     if (!res.ok) {
@@ -379,6 +510,11 @@ export default function WalkieManager({ initialData }: { initialData: StoreData 
     ) {
       return;
     }
+    if (isBrowserOnly) {
+      const nextEntries = entries.filter((e) => e.id !== entry.id);
+      commitBrowserState(settings, people, nextEntries);
+      return;
+    }
     const res = await fetch(`/api/entries/${entry.id}`, { method: "DELETE" });
     if (res.ok) {
       await refreshAll();
@@ -388,6 +524,32 @@ export default function WalkieManager({ initialData }: { initialData: StoreData 
   const handleQuickReturnByNo = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!quickReturnNo.trim()) return;
+    if (isBrowserOnly) {
+      const normalizedNo = normalizeWalkieNoClient(quickReturnNo);
+      const target = entries.find(
+        (entry) => entry.status === "issued" && entry.walkieNo === normalizedNo
+      );
+      if (!target) {
+        setFormBanner({
+          type: "error",
+          message: `No active (unreturned) entry found for Walkie-Talkie #${normalizedNo}.`,
+        });
+        return;
+      }
+      const nowIso = new Date().toISOString();
+      const nextEntries = entries.map((entry) =>
+        entry.id === target.id
+          ? { ...entry, outTime: nowIso, status: "returned" as const }
+          : entry
+      );
+      commitBrowserState(settings, people, nextEntries);
+      setQuickReturnNo("");
+      setFormBanner({
+        type: "success",
+        message: `Collected Walkie-Talkie #${target.walkieNo} from ${target.personName}.`,
+      });
+      return;
+    }
     setQuickReturnBusy(true);
     try {
       const res = await fetch("/api/entries/return-bulk", {
@@ -426,6 +588,26 @@ export default function WalkieManager({ initialData }: { initialData: StoreData 
     ) {
       return;
     }
+    if (isBrowserOnly) {
+      const nowIso = new Date().toISOString();
+      let count = 0;
+      const nextEntries = entries.map((entry) => {
+        if (
+          entry.status === "issued" &&
+          (!dateFilter || entry.dateKey === dateFilter)
+        ) {
+          count++;
+          return { ...entry, outTime: nowIso, status: "returned" as const };
+        }
+        return entry;
+      });
+      commitBrowserState(settings, people, nextEntries);
+      setFormBanner({
+        type: "success",
+        message: `Night collection complete: ${count} walkie-talkie set(s) stamped with Out Time.`,
+      });
+      return;
+    }
     const res = await fetch("/api/entries/return-bulk", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -442,6 +624,10 @@ export default function WalkieManager({ initialData }: { initialData: StoreData 
   };
 
   const handleSaveSettings = async (updated: AppSettings) => {
+    if (isBrowserOnly) {
+      commitBrowserState(updated, people, entries);
+      return;
+    }
     const res = await fetch("/api/state", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -453,12 +639,87 @@ export default function WalkieManager({ initialData }: { initialData: StoreData 
     }
   };
 
+  const handleSavePerson = async (payload: {
+    id?: string;
+    name: string;
+    department: string;
+    phone: string;
+    photoDataUrl?: string;
+  }): Promise<{ error?: string }> => {
+    if (isBrowserOnly) {
+      const now = new Date().toISOString();
+      const nextDepts = [...settings.departments];
+      if (payload.department && !nextDepts.includes(payload.department)) {
+        nextDepts.push(payload.department);
+      }
+      let nextPeople: PersonProfile[];
+      if (payload.id) {
+        nextPeople = people.map((p) =>
+          p.id === payload.id
+            ? {
+                ...p,
+                name: payload.name,
+                department: payload.department,
+                phone: payload.phone || undefined,
+                photoUrl: payload.photoDataUrl || p.photoUrl,
+                updatedAt: now,
+              }
+            : p
+        );
+      } else {
+        const created: PersonProfile = {
+          id: crypto.randomUUID(),
+          name: payload.name,
+          department: payload.department,
+          phone: payload.phone || undefined,
+          photoUrl: payload.photoDataUrl || "",
+          createdAt: now,
+          updatedAt: now,
+        };
+        nextPeople = [created, ...people];
+      }
+      commitBrowserState(
+        { ...settings, departments: nextDepts },
+        nextPeople,
+        entries
+      );
+      return {};
+    }
+
+    const url = payload.id ? `/api/people/${payload.id}` : "/api/people";
+    const method = payload.id ? "PATCH" : "POST";
+    const res = await fetch(url, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: payload.name,
+        department: payload.department,
+        phone: payload.phone,
+        photoDataUrl: payload.photoDataUrl,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      return { error: data.error || "Failed to save person." };
+    }
+    await refreshAll();
+    return {};
+  };
+
   const handleDeletePerson = async (person: PersonProfile) => {
     if (
       !window.confirm(
         `Remove ${person.name} from saved reusable profiles? Past register logs will stay intact.`
       )
     ) {
+      return;
+    }
+    if (isBrowserOnly) {
+      const nextPeople = people.filter((p) => p.id !== person.id);
+      if (selectedPersonId === person.id) {
+        setSelectedPersonId("");
+      }
+      commitBrowserState(settings, nextPeople, entries);
       return;
     }
     const res = await fetch(`/api/people/${person.id}`, { method: "DELETE" });
@@ -487,6 +748,22 @@ export default function WalkieManager({ initialData }: { initialData: StoreData 
         });
         return;
       }
+
+      if (isBrowserOnly && Array.isArray(data.parsedMembers)) {
+        const merged = mergeSwagatMembersClient(
+          settings,
+          people,
+          data.parsedMembers as SwagatParsedMember[]
+        );
+        commitBrowserState(merged.settings, merged.people, entries);
+        setEntryMode("reuse");
+        setFormBanner({
+          type: "success",
+          message: `Synced Swagat Seva: ${merged.addedCount} added, ${merged.updatedCount} updated (${merged.people.length} total saved people).`,
+        });
+        return;
+      }
+
       await refreshAll();
       setEntryMode("reuse");
       setFormBanner({
@@ -501,6 +778,44 @@ export default function WalkieManager({ initialData }: { initialData: StoreData 
     } finally {
       setSyncingSwagat(false);
     }
+  };
+
+  const handleGetBackupData = async (): Promise<StoreData | null> => {
+    if (isBrowserOnly) {
+      return { settings, people, entries, persistenceMode: "browser-sync" };
+    }
+    const res = await fetch("/api/state", { cache: "no-store" });
+    if (!res.ok) return null;
+    return (await res.json()) as StoreData;
+  };
+
+  const handleRestoreBackupData = async (
+    parsed: Partial<StoreData>
+  ): Promise<boolean> => {
+    if (isBrowserOnly) {
+      const nextSettings = parsed.settings
+        ? {
+            ...settings,
+            ...parsed.settings,
+            departments:
+              parsed.settings.departments && parsed.settings.departments.length > 0
+                ? parsed.settings.departments
+                : settings.departments,
+          }
+        : settings;
+      const nextPeople = Array.isArray(parsed.people) ? parsed.people : people;
+      const nextEntries = Array.isArray(parsed.entries) ? parsed.entries : entries;
+      commitBrowserState(nextSettings, nextPeople, nextEntries);
+      return true;
+    }
+    const res = await fetch("/api/state", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...parsed, forceRestore: true }),
+    });
+    if (!res.ok) return false;
+    await refreshAll();
+    return true;
   };
 
   // Filtered Register Entries
@@ -1693,7 +2008,8 @@ export default function WalkieManager({ initialData }: { initialData: StoreData 
           persistenceMode={initialData.persistenceMode}
           onClose={() => setShowSettings(false)}
           onSave={handleSaveSettings}
-          onRestored={refreshAll}
+          onGetBackupData={handleGetBackupData}
+          onRestoreBackupData={handleRestoreBackupData}
         />
       )}
 
@@ -1702,9 +2018,7 @@ export default function WalkieManager({ initialData }: { initialData: StoreData 
           person={personModalTarget === "new" ? null : personModalTarget}
           departments={settings.departments}
           onClose={() => setPersonModalTarget(null)}
-          onSaved={() => {
-            refreshAll();
-          }}
+          onSavePerson={handleSavePerson}
         />
       )}
 

@@ -9,14 +9,20 @@ interface PersonModalProps {
   person?: PersonProfile | null;
   departments: string[];
   onClose: () => void;
-  onSaved: (person: PersonProfile) => void;
+  onSavePerson: (payload: {
+    id?: string;
+    name: string;
+    department: string;
+    phone: string;
+    photoDataUrl?: string;
+  }) => Promise<{ error?: string }>;
 }
 
 export default function PersonModal({
   person,
   departments,
   onClose,
-  onSaved,
+  onSavePerson,
 }: PersonModalProps) {
   const [name, setName] = useState(person?.name || "");
   const [department, setDepartment] = useState(person?.department || "");
@@ -40,27 +46,20 @@ export default function PersonModal({
 
     setSaving(true);
     try {
-      const url = person ? `/api/people/${person.id}` : "/api/people";
-      const method = person ? "PATCH" : "POST";
-      const res = await fetch(url, {
-        method,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: name.trim(),
-          department: finalDept,
-          phone: phone.trim(),
-          photoDataUrl: newPhotoDataUrl || undefined,
-        }),
+      const result = await onSavePerson({
+        id: person?.id,
+        name: name.trim(),
+        department: finalDept,
+        phone: phone.trim(),
+        photoDataUrl: newPhotoDataUrl || undefined,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || "Failed to save person.");
+      if (result.error) {
+        setError(result.error);
         return;
       }
-      onSaved(data.person);
       onClose();
     } catch {
-      setError("Network error while saving.");
+      setError("Error while saving.");
     } finally {
       setSaving(false);
     }

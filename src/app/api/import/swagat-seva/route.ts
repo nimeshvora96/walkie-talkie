@@ -158,6 +158,7 @@ export async function POST(req: NextRequest) {
         addedCount,
         updatedCount,
         totalPeople: store.people.length,
+        parsedMembers,
       };
     });
 

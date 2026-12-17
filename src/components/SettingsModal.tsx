@@ -9,7 +9,8 @@ interface SettingsModalProps {
   persistenceMode?: PersistenceMode;
   onClose: () => void;
   onSave: (updated: AppSettings) => Promise<void>;
-  onRestored: () => Promise<void>;
+  onGetBackupData: () => Promise<StoreData | null>;
+  onRestoreBackupData: (data: Partial<StoreData>) => Promise<boolean>;
 }
 
 export default function SettingsModal({
@@ -17,7 +18,8 @@ export default function SettingsModal({
   persistenceMode,
   onClose,
   onSave,
-  onRestored,
+  onGetBackupData,
+  onRestoreBackupData,
 }: SettingsModalProps) {
   const [totalSets, setTotalSets] = useState(String(settings.totalSets));
   const [eventName, setEventName] = useState(settings.eventName);
@@ -44,9 +46,8 @@ export default function SettingsModal({
 
   const handleDownloadBackup = async () => {
     setBackupMsg("");
-    const res = await fetch("/api/state", { cache: "no-store" });
-    if (!res.ok) return;
-    const data: StoreData = await res.json();
+    const data = await onGetBackupData();
+    if (!data) return;
     const blob = new Blob([JSON.stringify(data, null, 2)], {
       type: "application/json",
     });
@@ -66,16 +67,11 @@ export default function SettingsModal({
     try {
       const text = await file.text();
       const parsed = JSON.parse(text) as Partial<StoreData>;
-      const res = await fetch("/api/state", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...parsed, forceRestore: true }),
-      });
-      if (!res.ok) {
+      const ok = await onRestoreBackupData(parsed);
+      if (!ok) {
         setBackupMsg("Invalid backup file.");
         return;
       }
-      await onRestored();
       setBackupMsg("Backup restored successfully!");
     } catch {
       setBackupMsg("Could not read JSON backup file.");
