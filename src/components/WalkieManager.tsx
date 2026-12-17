@@ -115,6 +115,7 @@ export default function WalkieManager({ initialData }: { initialData: StoreData 
   const [quickReturnNo, setQuickReturnNo] = useState("");
   const [quickReturnBusy, setQuickReturnBusy] = useState(false);
   const [peopleTabQuery, setPeopleTabQuery] = useState("");
+  const [syncingSwagat, setSyncingSwagat] = useState(false);
 
   // Live system clock for "System Generated Time" preview
   useEffect(() => {
@@ -466,6 +467,39 @@ export default function WalkieManager({ initialData }: { initialData: StoreData 
         setSelectedPersonId("");
       }
       await refreshAll();
+    }
+  };
+
+  const handleSyncSwagatSeva = async () => {
+    setSyncingSwagat(true);
+    setFormBanner(null);
+    try {
+      const res = await fetch("/api/import/swagat-seva", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setFormBanner({
+          type: "error",
+          message: data.error || "Failed to sync from Swagat Seva.",
+        });
+        return;
+      }
+      await refreshAll();
+      setEntryMode("reuse");
+      setFormBanner({
+        type: "success",
+        message: `Synced Swagat Seva: ${data.addedCount} added, ${data.updatedCount} updated (${data.totalPeople} total saved people).`,
+      });
+    } catch {
+      setFormBanner({
+        type: "error",
+        message: "Network error while syncing from Swagat Seva.",
+      });
+    } finally {
+      setSyncingSwagat(false);
     }
   };
 
@@ -839,28 +873,59 @@ export default function WalkieManager({ initialData }: { initialData: StoreData 
                       {people.length === 0 ? (
                         <div className="rounded-xl border border-dashed border-amber-300 bg-amber-50/50 p-4 text-center">
                           <p className="text-xs font-medium text-stone-700">
-                            No saved people yet. Add your first person below — their
-                            photo & details will automatically become reusable!
+                            No saved people yet. Sync from Swagat Seva or add a person
+                            below — their photo & details stay reusable!
                           </p>
-                          <button
-                            type="button"
-                            onClick={switchToNewPerson}
-                            className="mt-2 inline-flex items-center gap-1 rounded-lg bg-[#7A1C1C] px-3 py-1.5 text-xs font-semibold text-white"
-                          >
-                            <Plus className="h-3.5 w-3.5" /> Add First Person
-                          </button>
+                          <div className="mt-2.5 flex flex-wrap justify-center gap-2">
+                            <button
+                              type="button"
+                              onClick={handleSyncSwagatSeva}
+                              disabled={syncingSwagat}
+                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                            >
+                              <RefreshCw
+                                className={`h-3.5 w-3.5 ${
+                                  syncingSwagat ? "animate-spin" : ""
+                                }`}
+                              />
+                              {syncingSwagat ? "Syncing..." : "Sync Swagat Seva"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={switchToNewPerson}
+                              className="inline-flex items-center gap-1 rounded-lg bg-[#7A1C1C] px-3 py-1.5 text-xs font-semibold text-white"
+                            >
+                              <Plus className="h-3.5 w-3.5" /> Add First Person
+                            </button>
+                          </div>
                         </div>
                       ) : (
                         <>
-                          <div className="relative">
-                            <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-stone-400" />
-                            <input
-                              type="text"
-                              placeholder="Search saved name or department..."
-                              value={peoplePickerQuery}
-                              onChange={(e) => setPeoplePickerQuery(e.target.value)}
-                              className="w-full rounded-xl border border-stone-300 py-2 pr-3 pl-9 text-sm text-stone-900 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 focus:outline-none"
-                            />
+                          <div className="flex gap-2">
+                            <div className="relative flex-1">
+                              <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-stone-400" />
+                              <input
+                                type="text"
+                                placeholder="Search name, phone or dept..."
+                                value={peoplePickerQuery}
+                                onChange={(e) => setPeoplePickerQuery(e.target.value)}
+                                className="w-full rounded-xl border border-stone-300 py-2 pr-3 pl-9 text-sm text-stone-900 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 focus:outline-none"
+                              />
+                            </div>
+                            <button
+                              type="button"
+                              onClick={handleSyncSwagatSeva}
+                              disabled={syncingSwagat}
+                              title="Sync volunteers from SGVP Swagat Seva"
+                              className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-emerald-300 bg-emerald-50 px-2.5 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+                            >
+                              <RefreshCw
+                                className={`h-3.5 w-3.5 ${
+                                  syncingSwagat ? "animate-spin" : ""
+                                }`}
+                              />
+                              Sync
+                            </button>
                           </div>
 
                           <div className="max-h-44 space-y-1.5 overflow-y-auto rounded-xl border border-stone-200 bg-stone-50 p-2">
@@ -1496,6 +1561,17 @@ export default function WalkieManager({ initialData }: { initialData: StoreData 
                     className="rounded-xl border border-stone-300 py-2 pr-3 pl-9 text-xs text-stone-900 focus:border-amber-500 focus:outline-none"
                   />
                 </div>
+                <button
+                  type="button"
+                  onClick={handleSyncSwagatSeva}
+                  disabled={syncingSwagat}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${syncingSwagat ? "animate-spin" : ""}`}
+                  />
+                  {syncingSwagat ? "Syncing..." : "Sync from Swagat Seva"}
+                </button>
                 <button
                   type="button"
                   onClick={() => setPersonModalTarget("new")}
