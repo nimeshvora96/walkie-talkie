@@ -514,14 +514,14 @@ export default function WalkieManager({ initialData }: { initialData: StoreData 
                   title: settings.eventName,
                 })
               }
-              title="Click to view event poster"
-              className="group relative h-16 w-12 shrink-0 overflow-hidden rounded-lg border-2 border-amber-300/80 shadow-md transition hover:scale-105"
+              title="Click to view event logo"
+              className="group relative h-16 w-16 shrink-0 overflow-hidden rounded-full border-2 border-amber-300/90 bg-white p-0.5 shadow-md transition hover:scale-105"
             >
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src="/event-poster.jpg"
-                alt="Event Poster"
-                className="h-full w-full object-cover"
+                alt="Event Logo"
+                className="h-full w-full rounded-full object-contain"
               />
             </button>
             <div>
